@@ -43,6 +43,8 @@ def spec_texts(spec):
     for i, s in enumerate(spec.get("slides", []), 1):
         if s.get("title"):
             out.append((f"slide{i}.title", str(s["title"])))
+        if s.get("subtitle"):
+            out.append((f"slide{i}.subtitle", str(s["subtitle"])))
         for b in s.get("bullets", []):
             out.append((f"slide{i}.bullet", b["text"] if isinstance(b, dict) else str(b)))
         t = s.get("table") or {}

@@ -104,28 +104,30 @@ def audit(path, spec=None):
             "status": "ok" if not errors else "errors"}
 
 def self_test():
-    try:
-        from pptx import Presentation
-    except ImportError:
-        print("SKIP self-test: python-pptx not installed (audit itself is stdlib)")
-        return 0
+    # decks built with the stdlib engine: audit must work with no pptx lib
+    from build_deck import build
     with tempfile.TemporaryDirectory() as d:
         good = os.path.join(d, "good.pptx")
-        prs = Presentation()
-        s = prs.slides.add_slide(prs.slide_layouts[1])
-        s.shapes.title.text = "结果 Results"
-        s.placeholders[1].text = "产率 84.6%"
-        s.notes_slide.placeholders[1].text = "讲稿：介绍结果。"
-        prs.save(good)
-        assert audit(good)["status"] == "ok", audit(good)
+        spec = {"paper": {"title": "结果 Results"}, "style": {},
+                "slides": [
+                    {"kind": "title", "title": "结果 Results",
+                     "notes": "讲稿：开场介绍。"},
+                    {"kind": "results", "title": "结果：产率提升",
+                     "source": "§3", "bullets": ["产率 84.6%"],
+                     "notes": "讲稿：介绍结果，产率 84.6%。"}]}
+        build(spec, good, engine="stdlib")
+        assert audit(good, spec)["status"] == "ok", audit(good, spec)
         bad = os.path.join(d, "bad.pptx")
-        prs = Presentation()
-        s = prs.slides.add_slide(prs.slide_layouts[1])
-        s.shapes.title.text = "Click to add title TODO"
-        prs.save(bad)
-        r = audit(bad)
-        assert r["status"] == "errors" and len(r["errors"]) >= 2, r
-    print("self-test OK (audit: clean deck passes, residue/empty deck flagged)")
+        bad_spec = {"paper": {"title": "x"}, "style": {},
+                    "slides": [{"kind": "background",
+                                "title": "Click to add title TODO",
+                                "source": "§1", "bullets": ["正文"],
+                                "notes": "讲稿。"}]}
+        build(bad_spec, bad, engine="stdlib")
+        r = audit(bad, bad_spec)
+        assert r["status"] == "errors" and len(r["errors"]) >= 1, r
+    print("self-test OK (audit: clean stdlib deck passes, residue flagged; "
+          "python-pptx not needed)")
     return 0
 
 def main():

@@ -51,7 +51,8 @@ def is_heading(line):
     return None
 
 def sentences(text):
-    parts = re.split(r"(?<=[。！？.!?])\s+", text.replace("\n", " "))
+    parts = re.split(r"(?<=[。！？])\s*|(?<=[.!?])\s+",
+                     text.replace("\n", " "))
     return [p.strip() for p in parts if p.strip()]
 
 def extract(path):
