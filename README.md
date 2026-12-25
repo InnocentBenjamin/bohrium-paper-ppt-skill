@@ -1,23 +1,34 @@
-# Paper → Academic PPT Skill
+# Paper → Academic PPT Skill (v2, crash-proof)
 
-把论文转成可编辑学术汇报 PPT：背景-方法-结果-结论结构，原生形状流程图/
-表格/图表（不整页贴图），每页讲稿备注 + 计时讲稿，每页论文来源定位 +
-来源映射表，且所有数字经逐字核对门禁（原文没有的数字过不了关，计算值
-须声明公式并标注）。玻尔挑战赛北化分站第二期「论文转学术 PPT」。
+把论文转成可编辑学术汇报 PPT：**一条命令全管线**——自动发现
+case/task/论文/模板，先写契约完整的占位 `result.json`，抽取论文
+（txt/md/docx/pdf，pdftotext 或纯 stdlib PDF 解析），自动起草
+背景-方法-结果-结论 spec（核心数字逐字复制、原文表转原生表格+图表、
+方法流程形状、计时讲稿备注、每页论文来源定位），数字逐字门禁
+自动修复违规内容，生成原生可编辑 pptx（有 python-pptx 用原生图表，
+没有则纯 stdlib OOXML 引擎：原生形状/表格/形状条形图/讲稿备注，
+绝不因缺库交不出 deck），再对成品验数字+审计自动修复，最后写
+契约完整的 `result.json`。坏 PDF/缺文件/坏 case.json/空输入也
+诚实降级 `partial` 并 exit 0，绝不编造论文内容。玻尔挑战赛
+北化分站第二期「论文转学术 PPT」。
 
 ## Quick start
 
 ```bash
-python3 scripts/extract_paper.py examples/paper_example.txt --out extract.json
-python3 scripts/verify_numbers.py --paper examples/paper_example.txt \
-  --spec examples/spec_example.json --extract extract.json
-python3 scripts/build_deck.py --spec examples/spec_example.json --out deck.pptx
-python3 scripts/verify_numbers.py --paper examples/paper_example.txt \
-  --spec examples/spec_example.json --deck deck.pptx
-python3 scripts/audit_pptx.py deck.pptx --spec examples/spec_example.json
-python3 scripts/validate_output.py --output-dir .
+# 一条命令（整个任务）
+python3 scripts/build_deck.py run --input /input --output /app/output
+python3 /app/output/validate_output.py --input /input --output /app/output
+
+# 可选精修：改 spec 后重跑
+python3 scripts/build_deck.py run --input /input --output /app/output \
+  --spec /app/work/spec.json
+
+# 自检（正例+负例，无需 python-pptx）
+python3 scripts/build_deck.py --self-test
 ```
 
-extract/verify/audit/validate are stdlib-only; build uses python-pptx
-(declared `partial` fallback if unavailable). See SKILL.md for the
-full contract, hard rules, and deliverables checklist.
+单步工具仍可用：`extract_paper.py`（章节/数字清单）、
+`verify_numbers.py`（数字逐字门禁）、`build_deck.py --spec … --out …`
+（双引擎建 deck，`--engine stdlib` 或 `PAPER_PPT_FORCE_STDLIB=1`
+模拟缺 python-pptx）、`audit_pptx.py`、`validate_output.py`。
+全部 stdlib；python-pptx 仅为可选增强（原生图表）。见 SKILL.md。
