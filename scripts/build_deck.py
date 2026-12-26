@@ -1082,7 +1082,9 @@ def _sent_score(s, kind):
     return score
 
 def _pick(extract, kinds, kind, n, used, require_number=False):
-    """Top sentences of the given section kinds, with source locators."""
+    """Top sentences of the given section kinds, with source locators.
+    Selection is by score, but emission restores paper order: score order
+    scrambles the paper's narrative (v2 defect)."""
     cands = []
     for sec in extract.get("sections", []):
         if sec.get("kind") not in kinds:
@@ -1093,13 +1095,14 @@ def _pick(extract, kinds, kind, n, used, require_number=False):
                 continue  # markdown-table mush is data, not a claim sentence
             if re.match(r"^(Table|Tab\.|Figure|Fig\.|表|图)\s*\d", s):
                 continue  # caption line, cited via source locator instead
-                continue
             if require_number and not extract_numbers(s):
                 continue
-            cands.append((_sent_score(s, kind), s, sec.get("heading", "")))
-    cands.sort(key=lambda x: -x[0])
+            cands.append((_sent_score(s, kind), len(cands), s,
+                          sec.get("heading", "")))
+    picked = sorted(cands, key=lambda x: -x[0])[:n]
+    picked.sort(key=lambda x: x[1])  # back to document order
     out = []
-    for _, s, heading in cands[:n]:
+    for _, _ord, s, heading in picked:
         used.add(s)
         out.append({"text": _truncate(s), "source": _locator(heading),
                     "_full": s})
@@ -1155,13 +1158,18 @@ def _flow_from_method(extract):
                 clause = clause.strip(" 。.")
                 if 4 <= len(clause) <= 30 and clause not in clauses:
                     clauses.append(clause)
-    scored = sorted(clauses, key=lambda c: -(
-        (2 if extract_numbers(c) else 0)
-        + sum(1 for k in ("制备", "合成", "老化", "焙烧", "反应", "测试",
-                          "表征", "评价", "处理", "干燥", "搅拌", "加热",
-                          "prepared", "heated", "measured") if k in c)))
+    # Select by score, emit in document order: a method flow is a process
+    # sequence - score order put 老化/焙烧 before 制备 in v2.
+    def _flow_score(c):
+        return ((2 if extract_numbers(c) else 0)
+                + sum(1 for k in ("制备", "合成", "老化", "焙烧", "反应",
+                                  "测试", "表征", "评价", "处理", "干燥",
+                                  "搅拌", "加热", "prepared", "heated",
+                                  "measured") if k in c))
+    picked = sorted(range(len(clauses)),
+                    key=lambda i: -_flow_score(clauses[i]))[:5]
     steps = []
-    for clause in scored[:5]:
+    for clause in (clauses[i] for i in sorted(picked)):
         nums = extract_numbers(clause)
         if nums and nums[0]["start"] >= 3 and len(clause) > 14:
             cut = nums[0]["start"]
@@ -1893,6 +1901,13 @@ def self_test():
         for f in ("speaker_script.md", "source_mapping.md", "extract.json",
                   "verify.json", "audit.json", "spec_used.json"):
             assert os.path.exists(os.path.join(outd, f)), f
+        # auto-draft preserves paper order (method flow is a sequence:
+        # 制备 must precede 老化 must precede 焙烧, not score order)
+        _spec = load_json(os.path.join(outd, "spec_used.json"))
+        _flow = " ".join(f.get("label", "") + f.get("detail", "")
+                         for s in _spec["slides"] for f in s.get("flow", []))
+        assert _flow.index("制备") < _flow.index("老化") < \
+            _flow.index("焙烧"), _flow
         print(f"PASS pipeline positive (no python-pptx): status={r['status']} "
               f"slides={r['slide_count']} engine={r['engine']} "
               f"numbers_checked={r['number_verification']['numbers_checked']}")
