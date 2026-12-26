@@ -3,7 +3,7 @@ name: paper-to-academic-ppt
 description: Turn a research paper (txt/md/docx/pdf) into an editable academic .pptx deck in two phases - FIRST one deterministic command builds a crash-proof baseline (auto-discovers case/task/paper/template, placeholder contract-complete result.json, extracts the paper, auto-drafts background-method-results-conclusion slides with verbatim numbers, native shapes/tables/charts never full-slide pictures, speaker notes, per-slide paper source locators, verbatim number gate with auto-repair, pure-stdlib OOXML engine so python-pptx is NOT required), THEN you MUST refine the auto-drafted spec yourself (claim titles, one claim per results slide, short bullets, method flow in paper order, spoken speaker script) and re-run once with --spec. The auto-draft is a safety scaffold, not the deliverable. Use when asked for 论文转PPT, 论文汇报, 组会汇报, 文献汇报, paper to slides, journal club deck, or 学术PPT from a paper.
 ---
 
-# Paper → Academic PPT Skill (v2.2, baseline + mandatory refinement + filled layout)
+# Paper → Academic PPT Skill (v2.3, baseline + mandatory refinement + filled layout + real-paper text forms)
 
 ## Phase 1 — run this one command FIRST, before reading anything else
 
@@ -131,7 +131,17 @@ and its `limits` already say why.
   mapping + exact limits, exit 0. Nothing is faked.
 - **Number fidelity**: extract inventories every number verbatim with
   sentence + section; the gate checks spec AND built deck; repairs are
-  declared, never silent.
+  declared, never silent. Dash glyphs are equivalent (range hyphen /
+  en-dash, Unicode minus, fullwidth digits/percent fold to ASCII), so
+  retyping 250-300 as 250–300 never trips the gate; fabricated numbers
+  in any glyph are still repaired out.
+- **Real-paper text forms (v2.3)**: section classification covers
+  前言/序言, bare 实验/试验 and Experimental (Section/Procedures)
+  headings (实验结果/Experimental Results stay results), inline
+  摘要：/Abstract: lines, and journal masthead lines (DOI/ISSN/
+  year-volume-pages) are skipped so title/footer carry the paper
+  title; a paper with no classifiable method section gets a declared
+  原文未报告 method slide, never a blank one.
 - **Auto-draft order**: selected sentences and method-flow steps are
   emitted in paper order, never keyword-score order.
 - **Filled layout (v2.2)**: bullets render as native cards distributed

@@ -1,4 +1,4 @@
-# Paper → Academic PPT Skill (v2.2, baseline + mandatory refinement + filled layout)
+# Paper → Academic PPT Skill (v2.3, baseline + mandatory refinement + filled layout + real-paper text forms)
 
 把论文转成可编辑学术汇报 PPT：**两阶段**——先一条命令全管线建防崩基线，再由 agent 必须精修 spec（claim 标题、一页一结论、短要点、方法流程按原文顺序、口语化讲稿）后一条命令重跑；自动起草只是安全脚手架、不是交付物（v2 教训：一条命令包办使 agent 不再精修，抽句拼凑 deck 掉分）。管线——自动发现
 case/task/论文/模板，先写契约完整的占位 `result.json`，抽取论文
@@ -31,6 +31,12 @@ python3 scripts/build_deck.py --self-test
 `verify_numbers.py`（数字逐字门禁）、`build_deck.py --spec … --out …`
 （双引擎建 deck，`--engine stdlib` 或 `PAPER_PPT_FORCE_STDLIB=1`
 模拟缺 python-pptx）、`audit_pptx.py`、`validate_output.py`。
+v2.3 定点修真实论文文本形态（v2.2 版式合成得 67）：章节分类补
+前言/序言、裸「实验/试验」、Experimental 标题（实验结果仍归结果），
+行内「摘要：…」识别为摘要，期刊页眉行（DOI/ISSN/年-卷-页）不再冒充
+论文标题，无可分类方法章节时方法页声明原文未报告而非空白；数字门禁
+把区间连字符/en-dash、Unicode 负号、全角数字/百分号折叠为等价 token，
+改写 250-300 为 250–300 不再误报删要点，编造数字任何字形仍被修复剔除。
 v2.2 定点修版式天花板（v1 69 / v2 61 / v2.1 两阶段精修只回 69）：
 要点渲染为撑满页面主体的原生卡片（提纲 2 列卡片网格、单条结论居中
 面板）、表/图/flow 按剩余高度放大、方法 flow ≤6 步单行且不压页脚、
