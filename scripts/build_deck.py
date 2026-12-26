@@ -82,6 +82,26 @@ def bullets_of(ss):
                 out.append((str(b), 0, ""))
     return [(t, lv, s) for t, lv, s in out if t.strip()]
 
+def _bullet_area_h(bullets, has_visual, y, H):
+    """v2.2 layout: content fills the slide body (to H-1.18) instead of
+    stacking at the top and leaving the lower half empty - the renderer
+    ceiling that capped refined decks at the v1 score. With a visual,
+    bullets take only their estimated height so table/chart/flow get
+    the rest."""
+    bottom = H - 1.18
+    if not has_visual:
+        return max(1.0, bottom - y)
+    est = sum(0.66 if len(t) <= 42 else 1.08 if len(t) <= 84 else 1.5
+              for t, _lv, _s in bullets)
+    return max(0.7, min(est + 0.18 * max(0, len(bullets) - 1),
+                        max(0.7, bottom - y - 2.55)))
+
+def _bullet_font(bullets, has_visual, style):
+    n = len(bullets)
+    if has_visual:
+        return style["body_size"]
+    return style["body_size"] + (4 if n <= 2 else 2 if n == 3 else 0)
+
 def write_script_mapping(spec, script_out, mapping_out):
     """Timed speaker script + source-mapping table from the spec."""
     paper = spec.get("paper", {})
@@ -131,10 +151,13 @@ def _set_run(run, font=None, size=None, color=None, bold=None):
         run.font.bold = bold
 
 def _textbox(slide, x, y, w, h, lines, style, size, color, bold=False,
-             align=None, min_pt=None, events=None, spacing=1.15):
+             align=None, min_pt=None, events=None, spacing=1.15, anchor=None):
     from pptx.util import Inches
     tx = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
     tf = tx.text_frame; tf.word_wrap = True
+    if anchor:
+        from pptx.enum.text import MSO_ANCHOR
+        tf.vertical_anchor = MSO_ANCHOR.MIDDLE
     norm = [(ln, 0) if isinstance(ln, str) else ln for ln in lines]
     box = (int(x * EMU), int(y * EMU), int(w * EMU), int(h * EMU))
     fit, shrunk = _fit("\n".join(t for t, _ in norm), box, size,
@@ -176,6 +199,34 @@ def _shape_text(sp, lines, style, size, color, bold=False):
         run = para.add_run(); run.text = text
         _set_run(run, style["body_font"], size, color, bold=bold and i == 0)
 
+def _bullet_cards(slide, bullets, x, y, w, h, style, events, kind=""):
+    """Each bullet as a native rounded-rect card with accent bar, cards
+    distributed over the full body height (outline: 2-col grid)."""
+    from pptx.enum.text import MSO_ANCHOR
+    n = len(bullets)
+    cols = 2 if kind == "outline" and n >= 4 else 1
+    rows = (n + cols - 1) // cols
+    gap = 0.18
+    cw = (w - gap * (cols - 1)) / cols
+    ch = (h - gap * (rows - 1)) / rows
+    if rows == 1 and ch > 2.3:  # one takeaway panel, centred, not a void
+        y += (h - 2.3) / 2; ch = 2.3
+    size = _bullet_font(bullets, h < 3.0, style)
+    for i, (t, lv, _src) in enumerate(bullets):
+        cx = x + (i % cols) * (cw + gap) + (0.35 if lv else 0)
+        cy = y + (i // cols) * (ch + gap)
+        card_w = cw - (0.35 if lv else 0)
+        sp = _rect(slide, cx, cy, card_w, ch, "EEF3F8", "D6E4F0")
+        sp.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+        sp.text_frame.margin_left = sp.text_frame.margin_right = 0
+        _rect(slide, cx, cy + 0.12, 0.09, max(0.2, ch - 0.24),
+              style["accent_color"], shape="RECTANGLE")
+        _textbox(slide, cx + 0.38, cy + 0.06, card_w - 0.65,
+                 max(0.3, ch - 0.12),
+                 [("•  " + t if lv == 0 else "–  " + t, lv)], style,
+                 size, style["body_color"], events=events, anchor="ctr")
+    events.append(f"bullet cards {n} ({cols} col, fill body height)")
+
 def _add_table(slide, table, x, y, w, max_h, style, events):
     from pptx.util import Inches
     rows = [r for r in [table.get("headers", [])] + table.get("rows", []) if r]
@@ -184,7 +235,7 @@ def _add_table(slide, table, x, y, w, max_h, style, events):
     cols = max(len(r) for r in rows)
     if cols > 8:
         events.append(f"table has {cols} cols (>8): split recommended")
-    h = min(0.46 * len(rows), max_h)
+    h = min(max_h, 1.0 * len(rows))
     gf = slide.shapes.add_table(len(rows), cols, Inches(x), Inches(y),
                                 Inches(w), Inches(h))
     for r, row in enumerate(rows):
@@ -194,7 +245,7 @@ def _add_table(slide, table, x, y, w, max_h, style, events):
             for para in cell.text_frame.paragraphs:
                 para.alignment = 2 if c > 0 else 1
                 for run in para.runs:
-                    _set_run(run, style["body_font"], 14 if r else 15,
+                    _set_run(run, style["body_font"], 15 if r else 16,
                              "FFFFFF" if r == 0 else style["body_color"],
                              bold=True if r == 0 else None)
             if r == 0:
@@ -240,26 +291,32 @@ def _add_chart(slide, chart, x, y, w, h, style, events):
                   f"{len(chart.get('series', []))} series (editable data)")
     return h
 
-def _add_flow(slide, flow, x, y, w, style, events):
+def _add_flow(slide, flow, x, y, w, style, events, max_h=None):
     n = len(flow)
     if not n:
         return 0
-    per_row = n if n <= 4 else (n + 1) // 2
-    rows = [flow[:per_row], flow[per_row:]] if n > 4 else [flow]
-    box_h, gap, total_h = 1.25, 0.42, 0
+    per_row = n if n <= 6 else (n + 1) // 2
+    rows = [flow[i:i + per_row] for i in range(0, n, per_row)]
+    gap = 0.34 if n > 4 else 0.42
+    box_h = 1.45
+    if max_h:
+        box_h = max(0.8, min(2.3, (max_h - 0.35 * (len(rows) - 1))
+                              / len(rows)))
+    total_h = 0
     for r, row in enumerate(rows):
         bw = (w - gap * (len(row) - 1)) / len(row)
         for i, step in enumerate(row):
-            bx, by = x + i * (bw + gap), y + r * (box_h + 0.55)
+            bx, by = x + i * (bw + gap), y + r * (box_h + 0.35)
             sp = _rect(slide, bx, by, bw, box_h, "DEEBF7", style["accent_color"])
             lines = [step.get("label", "")]
             if step.get("detail"):
                 lines.append(step["detail"])
-            _shape_text(sp, lines, style, 15, style["title_color"], bold=True)
+            _shape_text(sp, lines, style, 14 if n >= 5 else 15,
+                        style["title_color"], bold=True)
             if i < len(row) - 1:
                 _rect(slide, bx + bw + 0.04, by + box_h / 2 - 0.14,
                       gap - 0.08, 0.28, style["accent_color"], shape="RIGHT_ARROW")
-        total_h = r * (box_h + 0.55) + box_h
+        total_h = r * (box_h + 0.35) + box_h
     events.append(f"native flow {n} steps")
     return total_h
 
@@ -289,10 +346,13 @@ def build_pptx_lib(spec, out, template=None):
             _textbox(slide, 1.1, 1.7, W - 2.2, 2.2,
                      [ss.get("title") or paper.get("title", "")], style,
                      40, style["title_color"], bold=True, min_pt=24, events=events)
+            _rect(slide, 1.1, 4.55, 1.6, 0.07, style["accent_color"],
+                  shape="RECTANGLE")
             sub = [s for s in [ss.get("subtitle"), paper.get("authors"),
                                paper.get("venue")] if s]
             if sub:
-                _textbox(slide, 1.1, 4.1, W - 2.2, 1.6, sub, style, 20,
+                _rect(slide, 1.1, 4.95, W - 2.2, 1.55, "EEF3F8", "D6E4F0")
+                _textbox(slide, 1.5, 5.22, W - 3.0, 1.1, sub, style, 20,
                          style["muted_color"], events=events)
         else:
             label = ss.get("section_label") or KIND_LABEL.get(kind, "")
@@ -307,27 +367,25 @@ def build_pptx_lib(spec, out, template=None):
             y = 1.95
             has_visual = bool(ss.get("table") or ss.get("chart") or ss.get("flow"))
             if bullets:
-                lines = [("•  " + t if lv == 0 else "–  " + t, lv)
-                         for t, lv, _ in bullets]
-                bh = 2.1 if has_visual else H - y - 1.15
-                _textbox(slide, 0.85, y, W - 1.7, bh, lines, style,
-                         style["body_size"], style["body_color"], events=events)
-                y += bh + 0.15
+                bh = _bullet_area_h(bullets, has_visual, y, H)
+                _bullet_cards(slide, bullets, 0.7, y, W - 1.4, bh, style,
+                              events, kind=kind)
+                y += bh + 0.2
             if ss.get("flow"):
-                y += _add_flow(slide, ss["flow"], 0.85, y, W - 1.7, style,
-                               events) + 0.15
+                y += _add_flow(slide, ss["flow"], 0.7, y, W - 1.4, style,
+                               events, max_h=H - y - 1.18) + 0.15
             if ss.get("table") and ss.get("chart"):
                 tw = (W - 1.9) * 0.52
                 _add_table(slide, ss["table"], 0.7, y, tw, H - y - 1.2,
                            style, events)
                 _add_chart(slide, ss["chart"], 0.85 + tw, y, W - 1.7 - tw,
-                           min(3.4, H - y - 1.2), style, events)
+                           max(1.2, H - y - 1.18), style, events)
             elif ss.get("table"):
                 y += _add_table(slide, ss["table"], 0.85, y, W - 1.7,
                                 H - y - 1.2, style, events) + 0.1
             elif ss.get("chart"):
                 y += _add_chart(slide, ss["chart"], 1.6, y, W - 3.2,
-                                min(3.6, H - y - 1.2), style, events) + 0.1
+                                max(1.2, H - y - 1.18), style, events) + 0.1
             if ss.get("image"):
                 if os.path.exists(ss["image"]):
                     slide.shapes.add_picture(
@@ -394,7 +452,7 @@ class _Slide:
     def __init__(self):
         self.shapes, self.sid = [], 2
     def shape(self, name, x, y, w, h, paras, ph=None, ph_idx=None,
-              fill=None, line=None, geom="rect"):
+              fill=None, line=None, geom="rect", anchor=None):
         sid = self.sid; self.sid += 1
         ph_xml = ""
         if ph:
@@ -414,12 +472,14 @@ class _Slide:
             f'<p:spPr><a:xfrm><a:off x="{int(x * EMU)}" y="{int(y * EMU)}"/>'
             f'<a:ext cx="{int(w * EMU)}" cy="{int(h * EMU)}"/></a:xfrm>'
             f'<a:prstGeom prst="{geom}">{adj}</a:prstGeom>{fill_xml}{line_xml}</p:spPr>'
-            f'<p:txBody><a:bodyPr wrap="square"><a:normAutofit/></a:bodyPr>'
+            f'<p:txBody><a:bodyPr wrap="square"'
+            f'{" anchor=\"" + anchor + "\"" if anchor else ""}>'
+            f'<a:normAutofit/></a:bodyPr>'
             f'<a:lstStyle/>{"".join(paras)}</p:txBody></p:sp>')
         return sid
     def textbox(self, name, x, y, w, h, lines, style, size, color,
                 bold=False, align=None, min_pt=None, events=None, ph=None,
-                ph_idx=None):
+                ph_idx=None, anchor=None):
         norm = [(ln, 0) if isinstance(ln, str) else ln for ln in lines]
         box = (int(x * EMU), int(y * EMU), int(w * EMU), int(h * EMU))
         fit, shrunk = _fit("\n".join(t for t, _ in norm), box, size,
@@ -429,13 +489,44 @@ class _Slide:
         font = style["title_font"] if bold else style["body_font"]
         paras = [_para(t, font, max(style["min_size"], fit - 2 * lv), color,
                        bold=bold, level=lv, align=align) for t, lv in norm]
-        self.shape(name, x, y, w, h, paras, ph=ph, ph_idx=ph_idx)
+        self.shape(name, x, y, w, h, paras, ph=ph, ph_idx=ph_idx,
+                   anchor=anchor)
         return fit
+    def bullet_cards(self, bullets, x, y, w, h, style, events, kind=""):
+        """Mirror of _bullet_cards: native cards filling the body."""
+        n = len(bullets)
+        cols = 2 if kind == "outline" and n >= 4 else 1
+        rows = (n + cols - 1) // cols
+        gap = 0.18
+        cw = (w - gap * (cols - 1)) / cols
+        ch = (h - gap * (rows - 1)) / rows
+        if rows == 1 and ch > 2.3:
+            y += (h - 2.3) / 2; ch = 2.3
+        size = _bullet_font(bullets, h < 3.0, style)
+        for i, (t, lv, _src) in enumerate(bullets):
+            cx = x + (i % cols) * (cw + gap) + (0.35 if lv else 0)
+            cy = y + (i // cols) * (ch + gap)
+            card_w = cw - (0.35 if lv else 0)
+            self.shape("BulletCard", cx, cy, card_w, ch,
+                       [_para("", None, 10, None)], fill="EEF3F8",
+                       line="D6E4F0", geom="roundRect")
+            self.shape("BulletBar", cx, cy + 0.12, 0.09,
+                       max(0.2, ch - 0.24), [_para("", None, 10, None)],
+                       fill=style["accent_color"])
+            self.textbox("Content" if i == 0 else "BulletText",
+                         cx + 0.38, cy + 0.06, card_w - 0.65,
+                         max(0.3, ch - 0.12),
+                         [("•  " + t if lv == 0 else "–  " + t, lv)],
+                         style, size, style["body_color"], events=events,
+                         ph="body" if i == 0 else None,
+                         ph_idx=1 if i == 0 else None, anchor="ctr")
+        events.append(f"bullet cards {n} ({cols} col, fill body height)")
+
     def table(self, x, y, w, max_h, rows, style, events):
         cols = max(len(r) for r in rows)
         if cols > 8:
             events.append(f"table has {cols} cols (>8): split recommended")
-        row_h = min(0.46, max_h / max(1, len(rows)))
+        row_h = min(1.0, max_h / max(1, len(rows)))
         sid = self.sid; self.sid += 1
         col_w = int(w * EMU) // cols
         grid = "".join(f'<a:gridCol w="{col_w}"/>' for _ in range(cols))
@@ -448,7 +539,7 @@ class _Slide:
                 fill = (f'<a:solidFill><a:srgbClr val="{accent}"/></a:solidFill>'
                         if ri == 0 else "")
                 para = _para(val, style["body_font"],
-                             15 if ri == 0 else style.get("table_size", 14),
+                             16 if ri == 0 else style.get("table_size", 14) + 1,
                              "FFFFFF" if ri == 0 else style["body_color"],
                              bold=(ri == 0), align="ctr" if ci else None,
                              space_after=0)
@@ -469,31 +560,37 @@ class _Slide:
             f'</a:graphicData></a:graphic></p:graphicFrame>')
         events.append(f"native table {len(rows)}x{cols}")
         return row_h * len(rows)
-    def flow(self, x, y, w, flow, style, events):
+    def flow(self, x, y, w, flow, style, events, max_h=None):
         n = len(flow)
         if not n:
             return 0
-        per_row = n if n <= 4 else (n + 1) // 2
-        rows = [flow[:per_row], flow[per_row:]] if n > 4 else [flow]
-        box_h, gap, total_h = 1.25, 0.42, 0
+        per_row = n if n <= 6 else (n + 1) // 2
+        rows = [flow[i:i + per_row] for i in range(0, n, per_row)]
+        gap = 0.34 if n > 4 else 0.42
+        box_h = 1.45
+        if max_h:
+            box_h = max(0.8, min(2.3, (max_h - 0.35 * (len(rows) - 1))
+                                  / len(rows)))
+        total_h = 0
         for r, row in enumerate(rows):
             bw = (w - gap * (len(row) - 1)) / len(row)
             for i, step in enumerate(row):
-                bx, by = x + i * (bw + gap), y + r * (box_h + 0.55)
+                bx, by = x + i * (bw + gap), y + r * (box_h + 0.35)
                 lines = [step.get("label", "")]
                 if step.get("detail"):
                     lines.append(step["detail"])
-                paras = [_para(t, style["body_font"], 15, style["title_color"],
+                paras = [_para(t, style["body_font"],
+                               14 if n >= 5 else 15, style["title_color"],
                                bold=(j == 0), align="ctr", space_after=2)
                          for j, t in enumerate(lines) if t]
                 self.shape("FlowStep", bx, by, bw, box_h, paras,
                            fill="DEEBF7", line=style["accent_color"],
-                           geom="roundRect")
+                           geom="roundRect", anchor="ctr")
                 if i < len(row) - 1:
                     self.shape("FlowArrow", bx + bw + 0.04, by + box_h / 2 - 0.14,
                                gap - 0.08, 0.28, [_para("", None, 10, None)],
                                fill=style["accent_color"], geom="rightArrow")
-            total_h = r * (box_h + 0.55) + box_h
+            total_h = r * (box_h + 0.35) + box_h
         events.append(f"native flow {n} steps")
         return total_h
     def chart_bars(self, x, y, w, h, chart, style, events):
@@ -539,7 +636,7 @@ class _Slide:
         bar_area = max(0.5, w - label_w - value_w)
         colors = [style["accent_color"], "ED7D31", "70AD47"]
         group_h = plot_h / len(cats)
-        bar_h = min(0.34, group_h / (len(series) + 0.6))
+        bar_h = min(0.52, group_h / (len(series) + 0.6))
         for ci, cat in enumerate(cats):
             gy = plot_y + ci * group_h
             self.textbox("ChartCat", x, gy, label_w, group_h, [cat], style,
@@ -587,10 +684,15 @@ def slide_xml_stdlib(ss, style, size_emu, idx, total, paper, image_rid=None):
                    [ss.get("title") or paper.get("title", "")], style, 40,
                    style["title_color"], bold=True, min_pt=24, events=events,
                    ph="ctrTitle")
+        sl.shape("TitleRule", 1.1, 4.55, 1.6, 0.07,
+                 [_para("", None, 10, None)], fill=style["accent_color"])
         sub = [s for s in [ss.get("subtitle"), paper.get("authors"),
                            paper.get("venue")] if s]
         if sub:
-            sl.textbox("Subtitle", 1.1, 4.1, W - 2.2, 1.6, sub, style, 20,
+            sl.shape("SubtitlePanel", 1.1, 4.95, W - 2.2, 1.55,
+                     [_para("", None, 10, None)], fill="EEF3F8",
+                     line="D6E4F0", geom="roundRect")
+            sl.textbox("Subtitle", 1.5, 5.22, W - 3.0, 1.1, sub, style, 20,
                        style["muted_color"], events=events, ph="subTitle",
                        ph_idx=1)
     else:
@@ -607,23 +709,21 @@ def slide_xml_stdlib(ss, style, size_emu, idx, total, paper, image_rid=None):
         has_visual = bool(ss.get("table") or ss.get("chart") or ss.get("flow")
                           or image_rid)
         if bullets:
-            lines = [("•  " + t if lv == 0 else "–  " + t, lv)
-                     for t, lv, _ in bullets]
-            bh = 2.1 if has_visual else H - y - 1.15
-            sl.textbox("Content", 0.85, y, W - 1.7, bh, lines, style,
-                       style["body_size"], style["body_color"], events=events,
-                       ph="body", ph_idx=1)
-            y += bh + 0.15
+            bh = _bullet_area_h(bullets, has_visual, y, H)
+            sl.bullet_cards(bullets, 0.7, y, W - 1.4, bh, style, events,
+                            kind=kind)
+            y += bh + 0.2
         if ss.get("flow"):
-            y += sl.flow(0.85, y, W - 1.7, ss["flow"], style, events) + 0.15
+            y += sl.flow(0.7, y, W - 1.4, ss["flow"], style, events,
+                         max_h=H - y - 1.18) + 0.15
         if ss.get("table") and ss.get("chart"):
             rows = [r for r in [ss["table"].get("headers", [])]
                     + ss["table"].get("rows", []) if r]
             tw = (W - 1.9) * 0.52
             if rows:
                 sl.table(0.7, y, tw, H - y - 1.2, rows, style, events)
-            sl.chart_bars(0.85 + tw, y, W - 1.7 - tw, min(3.4, H - y - 1.2),
-                          ss["chart"], style, events)
+            sl.chart_bars(0.85 + tw, y, W - 1.7 - tw,
+                          max(1.2, H - y - 1.18), ss["chart"], style, events)
         elif ss.get("table"):
             rows = [r for r in [ss["table"].get("headers", [])]
                     + ss["table"].get("rows", []) if r]
@@ -631,7 +731,7 @@ def slide_xml_stdlib(ss, style, size_emu, idx, total, paper, image_rid=None):
                 y += sl.table(0.85, y, W - 1.7, H - y - 1.2, rows, style,
                               events) + 0.1
         elif ss.get("chart"):
-            y += sl.chart_bars(1.6, y, W - 3.2, min(3.6, H - y - 1.2),
+            y += sl.chart_bars(1.6, y, W - 3.2, max(1.2, H - y - 1.18),
                                ss["chart"], style, events) + 0.1
         if image_rid:
             sl.pic(0.85, y, W - 1.7, max(1.0, H - y - 1.25), image_rid,
