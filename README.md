@@ -1,6 +1,6 @@
-# Paper → Academic PPT Skill (v2, crash-proof)
+# Paper → Academic PPT Skill (v2.1, baseline + mandatory refinement)
 
-把论文转成可编辑学术汇报 PPT：**一条命令全管线**——自动发现
+把论文转成可编辑学术汇报 PPT：**两阶段**——先一条命令全管线建防崩基线，再由 agent 必须精修 spec（claim 标题、一页一结论、短要点、方法流程按原文顺序、口语化讲稿）后一条命令重跑；自动起草只是安全脚手架、不是交付物（v2 教训：一条命令包办使 agent 不再精修，抽句拼凑 deck 掉分）。管线——自动发现
 case/task/论文/模板，先写契约完整的占位 `result.json`，抽取论文
 （txt/md/docx/pdf，pdftotext 或纯 stdlib PDF 解析），自动起草
 背景-方法-结果-结论 spec（核心数字逐字复制、原文表转原生表格+图表、
@@ -15,11 +15,11 @@ case/task/论文/模板，先写契约完整的占位 `result.json`，抽取论�
 ## Quick start
 
 ```bash
-# 一条命令（整个任务）
+# 阶段1：一条命令建防崩基线（随后必须精修，见 SKILL.md）
 python3 scripts/build_deck.py run --input /input --output /app/output
 python3 /app/output/validate_output.py --input /input --output /app/output
 
-# 可选精修：改 spec 后重跑
+# 必须精修：改 spec 后重跑（论文可读时不可跳过）
 python3 scripts/build_deck.py run --input /input --output /app/output \
   --spec /app/work/spec.json
 
