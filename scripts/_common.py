@@ -3,7 +3,7 @@
 extraction), number inventory, spec/JSON IO, and the v2 crash-proof
 contract helpers (atomic result.json, tolerant case.json, contract fill).
 Stdlib only - nothing here needs python-pptx."""
-import json, os, re, subprocess, sys, zipfile, zlib
+import json, os, re, subprocess, sys, unicodedata, zipfile, zlib
 import xml.etree.ElementTree as ET
 
 NS = {
@@ -18,9 +18,14 @@ PLACEHOLDER_PATTERNS = [
     r"\bxxx+\b", r"\bTODO\b", r"\bTBD\b", r"待补充", r"占位",
     r"\[.*?(title|text|标题|内容).*?\]", r"your (title|text|name) here", r"在此输入",
 ]
+# Sign variants seen in real papers/PDF extraction: ASCII hyphen, U+2212
+# minus, en-dash and fullwidth hyphen; percent may be fullwidth too.
+# extract_numbers normalizes every token to ASCII form, so the verbatim
+# gate compares values-as-written, not dash glyphs.
+_SIGN = r"[+\-\u2212\u2013\uff0d]"
 NUMBER_RE = re.compile(
-    r"[+\-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?%?"
-    r"|[+\-]?\d+(?:\.\d+)?(?:[eE][+\-]?\d+)?%?")
+    _SIGN + r"?\d{1,3}(?:[,，]\d{3})+(?:[.．]\d+)?[%％]?"
+    r"|" + _SIGN + r"?\d+(?:[.．]\d+)?(?:[eE]" + _SIGN + r"?\d+)?[%％]?")
 
 def load_json(path):
     with open(path, encoding="utf-8") as f:
@@ -180,11 +185,28 @@ def read_text_tolerant(path):
     return raw.decode("utf-8", "replace")
 
 def extract_numbers(text):
-    return [{"token": m.group(0), "start": m.start(), "end": m.end()}
-            for m in NUMBER_RE.finditer(text or "")]
+    """Number tokens normalized to ASCII (fullwidth digits/percent and
+    dash-glyph signs folded). A sign immediately after a digit is a
+    range/arithmetic separator, not a negative sign: '250-300' yields
+    250 and 300 (never -300), so retyping a range with a different dash
+    (250–300, 0.1~0.5) cannot trip the verbatim gate and get a correct
+    bullet auto-deleted. A sign after space/=/(:/CJK stays negative."""
+    text = text or ""
+    out = []
+    for m in NUMBER_RE.finditer(text):
+        tok, start = m.group(0), m.start()
+        if tok[:1] in "+-\u2212\u2013\uff0d" and start > 0 \
+                and text[start - 1].isdigit():
+            tok, start = tok[1:], start + 1
+        tok = unicodedata.normalize("NFKC", tok)
+        tok = tok.replace("\u2212", "-").replace("\u2013", "-")
+        out.append({"token": tok, "start": start, "end": m.end()})
+    return out
 
 def normalize_number(token):
-    t = str(token).strip().replace(",", "").rstrip("%")
+    t = unicodedata.normalize("NFKC", str(token)).strip()
+    t = t.replace("\u2212", "-").replace("\u2013", "-")
+    t = t.replace(",", "").rstrip("%")
     try:
         return float(t)
     except ValueError:

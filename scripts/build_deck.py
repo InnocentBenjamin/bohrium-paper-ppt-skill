@@ -1332,6 +1332,10 @@ def draft_spec(extract, task_text, limits, template_style=None):
     if len(bg) < 3:
         bg += _pick(extract, ("abstract",), "background", 4 - len(bg), used)
     method_b = _pick(extract, ("method",), "method", 3, used)
+    if not method_b:
+        # No method section classified (unusual heading): fall back to
+        # method sentences in the abstract rather than a blank slide.
+        method_b = _pick(extract, ("abstract",), "method", 3, used)
     concl_b = _pick(extract, ("conclusion",), "conclusion", 3, used)
     if len(concl_b) < 3:
         concl_b += _pick(extract, ("abstract",), "conclusion",
@@ -1358,6 +1362,11 @@ def draft_spec(extract, task_text, limits, template_style=None):
                       "slide declares 原文未报告 instead of inventing")
         results_b = [{"text": "原文未报告可抽取的结果数据（见来源映射）",
                       "source": "全文", "_full": ""}]
+    if not method_b:
+        limits.append("no method/abstract sentences extracted; method "
+                      "slide declares 原文未报告 instead of a blank slide")
+        method_b = [{"text": "原文未报告可抽取的方法陈述（见来源映射）",
+                     "source": "全文", "_full": ""}]
     if not concl_b:
         concl_b = [{"text": "原文未单列结论陈述，结论以结果页数据为准",
                     "source": "全文", "_full": ""}]
@@ -1473,7 +1482,14 @@ def repair_spec(spec, paper_text, extract):
             if not m:
                 continue
             tok = m.group(1)
-            pat = re.compile(r"(?<![0-9.])" + re.escape(tok) + r"(?![0-9.])")
+            # tok is ASCII-normalized; the spec text may carry the same
+            # number with a Unicode minus / fullwidth percent glyph.
+            if tok.startswith("-"):
+                esc = r"[-\u2212\u2013\uff0d]" + \
+                    re.escape(tok[1:]).replace("%", "[%％]")
+            else:
+                esc = re.escape(tok).replace("%", "[%％]")
+            pat = re.compile(r"(?<![0-9.])" + esc + r"(?![0-9.])")
             has = lambda t: bool(pat.search(str(t)))
             for ss in spec.get("slides", []):
                 before = json.dumps(ss, ensure_ascii=False)
