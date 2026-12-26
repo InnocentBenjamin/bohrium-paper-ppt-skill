@@ -3,7 +3,7 @@ name: paper-to-academic-ppt
 description: Turn a research paper (txt/md/docx/pdf) into an editable academic .pptx deck in two phases - FIRST one deterministic command builds a crash-proof baseline (auto-discovers case/task/paper/template, placeholder contract-complete result.json, extracts the paper, auto-drafts background-method-results-conclusion slides with verbatim numbers, native shapes/tables/charts never full-slide pictures, speaker notes, per-slide paper source locators, verbatim number gate with auto-repair, pure-stdlib OOXML engine so python-pptx is NOT required), THEN you MUST refine the auto-drafted spec yourself (claim titles, one claim per results slide, short bullets, method flow in paper order, spoken speaker script) and re-run once with --spec. The auto-draft is a safety scaffold, not the deliverable. Use when asked for 论文转PPT, 论文汇报, 组会汇报, 文献汇报, paper to slides, journal club deck, or 学术PPT from a paper.
 ---
 
-# Paper → Academic PPT Skill (v2.1, baseline + mandatory refinement)
+# Paper → Academic PPT Skill (v2.2, baseline + mandatory refinement + filled layout)
 
 ## Phase 1 — run this one command FIRST, before reading anything else
 
@@ -134,6 +134,13 @@ and its `limits` already say why.
   declared, never silent.
 - **Auto-draft order**: selected sentences and method-flow steps are
   emitted in paper order, never keyword-score order.
+- **Filled layout (v2.2)**: bullets render as native cards distributed
+  over the full slide body (outline as a 2-column card grid, a single
+  takeaway as a centred panel), table/chart/flow sized to the remaining
+  body height, method flow in one row up to 6 steps and never over the
+  footer. Refined text in a top-stacked, half-empty layout was the
+  ceiling that held v2.1 at the v1 score; do not add filler bullets to
+  fill space — the renderer fills it.
 - Evidence in `/app/output`: `extract.json`, `spec_used.json`,
   `verify.json`, `audit.json`, `deck.pptx.build.json`.
 
